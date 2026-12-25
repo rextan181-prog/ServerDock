@@ -9,16 +9,16 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::{Cursor, Read, Seek, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use uuid::Uuid;
 use zip::ZipArchive;
 const MR: &str = "https://api.modrinth.com/v2";
@@ -26,7 +26,11 @@ const CF: &str = "https://api.curseforge.com/v1";
 const PAGE: u32 = 20;
 const MAX_JSON: u64 = 32 * 1024 * 1024;
 const MAX_INDEX: u64 = 16 * 1024 * 1024;
-const MAX_METADATA: u64 = 128 * 1024 * 1024;
+// .mrpack files contain embedded assets as well as a small JSON manifest.
+const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_CENTRAL_DIRECTORY: u64 = 64 * 1024 * 1024;
+const TEMP_HEADROOM: u64 = 64 * 1024 * 1024;
+const MR_CACHE_TTL: Duration = Duration::from_secs(600);
 const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_TOTAL: u64 = 12 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
@@ -187,7 +191,7 @@ struct MrIndex {
     files: Vec<MrFile>,
     dependencies: BTreeMap<String, String>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Artifact {
     urls: Vec<String>,
     size: u64,
@@ -196,7 +200,8 @@ struct Artifact {
 }
 enum PackContent {
     Mr {
-        archive: Vec<u8>,
+        archive: VerifiedArchive,
+        artifact: Artifact,
         files: Vec<MrFile>,
     },
     Cf {
@@ -769,29 +774,6 @@ async fn response(
     }
     Ok(res)
 }
-async fn bytes(p: PackProvider, a: &Artifact, flag: &AtomicBool) -> Result<Vec<u8>, String> {
-    validate_art(a, p)?;
-    if a.size > MAX_METADATA {
-        return Err("Архив метаданных сборки слишком большой".into());
-    }
-    let client = download_client(p)?;
-    let mut last = "Нет доступной ссылки".to_string();
-    for url in &a.urls {
-        cancelled(flag)?;
-        let result=async{
-        let mut res=response(&client,url,p,a,flag).await?;let mut data=Vec::new();let mut d1=Context::new(&SHA1_FOR_LEGACY_USE_ONLY);let mut d512=Context::new(&SHA512);
-        loop{let chunk=tokio::select!{c=res.chunk()=>c.map_err(|_|"Соединение прервано")?,_=wait_cancel(flag)=>return Err("Установка отменена".into())};let Some(chunk)=chunk else{break;};
-            if data.len() as u64+chunk.len() as u64>a.size{return Err("Файл превысил ожидаемый размер".into());}d1.update(&chunk);d512.update(&chunk);data.extend(chunk);}
-        check_art(a,data.len() as u64,d1,d512)?;Ok(data)
-    }.await;
-        match result {
-            Ok(data) => return Ok(data),
-            Err(e) => last = e,
-        }
-    }
-    cancelled(flag)?;
-    Err(last)
-}
 fn ioe(e: std::io::Error) -> String {
     format!("Ошибка файловой системы: {e}")
 }
@@ -800,6 +782,15 @@ async fn download(
     a: &Artifact,
     target: &Path,
     flag: &AtomicBool,
+) -> Result<(), String> {
+    download_report(p, a, target, flag, |_, _| {}).await
+}
+async fn download_report(
+    p: PackProvider,
+    a: &Artifact,
+    target: &Path,
+    flag: &AtomicBool,
+    mut report: impl FnMut(u64, u64),
 ) -> Result<(), String> {
     validate_art(a, p)?;
     let client = download_client(p)?;
@@ -819,11 +810,11 @@ async fn download(
             .await
             .map_err(ioe)?;
         let result=async{
-            let mut res=response(&client,url,p,a,flag).await?;let mut size=0u64;let mut d1=Context::new(&SHA1_FOR_LEGACY_USE_ONLY);let mut d512=Context::new(&SHA512);
+            let mut res=response(&client,url,p,a,flag).await?;let mut size=0u64;let mut d1=Context::new(&SHA1_FOR_LEGACY_USE_ONLY);let mut d512=Context::new(&SHA512);let mut last_report=Instant::now();report(0,a.size);
             loop{let chunk=tokio::select!{c=res.chunk()=>c.map_err(|_|"Соединение прервано")?,_=wait_cancel(flag)=>return Err("Установка отменена".into())};let Some(chunk)=chunk else{break;};
                 size=size.checked_add(chunk.len() as u64).ok_or("Переполнение размера")?;
-                if size>a.size{return Err("Файл превысил ожидаемый размер".into());}d1.update(&chunk);d512.update(&chunk);file.write_all(&chunk).await.map_err(ioe)?;}
-            check_art(a,size,d1,d512)?;file.flush().await.map_err(ioe)?;file.sync_all().await.map_err(ioe)?;cancelled(flag)?;Ok(())
+                if size>a.size{return Err("Файл превысил ожидаемый размер".into());}d1.update(&chunk);d512.update(&chunk);file.write_all(&chunk).await.map_err(ioe)?;if last_report.elapsed()>=Duration::from_millis(180){report(size,a.size);last_report=Instant::now();}}
+            check_art(a,size,d1,d512)?;file.flush().await.map_err(ioe)?;file.sync_all().await.map_err(ioe)?;cancelled(flag)?;report(size,a.size);Ok(())
         }.await;
         drop(file);
         match result {
@@ -842,6 +833,217 @@ async fn download(
     }
     cancelled(flag)?;
     Err(last)
+}
+// Exclusive temporary archive. Hold the verified read-only handle through ZIP parsing;
+// on Windows DELETE_ON_CLOSE also releases large files if the app exits mid-inspection.
+struct VerifiedArchive {
+    dir: PathBuf,
+    file: Option<File>,
+}
+impl VerifiedArchive {
+    fn create(parent: &Path) -> Result<Self, String> {
+        let parent = parent.canonicalize().map_err(ioe)?;
+        let dir = parent.join(format!(".serverdock-archive-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).map_err(ioe)?;
+        Ok(Self { dir, file: None })
+    }
+    fn path(&self) -> PathBuf {
+        self.dir.join("pack.zip")
+    }
+    fn open(&mut self) -> Result<(), String> {
+        let path = self.path();
+        let m = fs::symlink_metadata(&path).map_err(ioe)?;
+        if !m.is_file() || is_reparse(&m) {
+            return Err("Архив подменён ссылкой".into());
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ,
+            };
+            options
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+        }
+        self.file = Some(options.open(&path).map_err(ioe)?);
+        Ok(())
+    }
+    fn reader(&self) -> Result<File, String> {
+        self.file
+            .as_ref()
+            .ok_or("Архив ещё не проверен")?
+            .try_clone()
+            .map_err(ioe)
+    }
+}
+impl Drop for VerifiedArchive {
+    fn drop(&mut self) {
+        self.file.take();
+        // Never recurse into an unknown directory or follow links; only remove files in our UUID folder.
+        if self
+            .dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(".serverdock-archive-"))
+            && fs::symlink_metadata(&self.dir).is_ok_and(|m| m.is_dir() && !is_reparse(&m))
+        {
+            let _ = fs::remove_file(self.path());
+            if let Ok(entries) = fs::read_dir(&self.dir) {
+                for entry in entries.flatten() {
+                    let n = entry.file_name();
+                    let n = n.to_string_lossy();
+                    if n.starts_with(".serverdock-download-")
+                        && n.ends_with(".part")
+                        && entry.file_type().is_ok_and(|t| t.is_file())
+                    {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+            let _ = fs::remove_dir(&self.dir);
+        }
+    }
+}
+fn validate_archive(a: &Artifact, p: PackProvider) -> Result<(), String> {
+    if a.size > MAX_ARCHIVE {
+        return Err(format!(
+            "Архив сборки занимает {:.2} ГиБ; предел 4 ГиБ",
+            a.size as f64 / 1073741824.0
+        ));
+    }
+    validate_art(a, p)
+}
+fn check_disk(path: &Path, required: u64) -> Result<(), String> {
+    if let Some(free) = crate::storage::available_disk_bytes(path)? {
+        let needed = required
+            .checked_add(TEMP_HEADROOM)
+            .ok_or("Переполнение размера")?;
+        if free < needed {
+            return Err(format!("Недостаточно места в {}: нужно {:.2} ГиБ, доступно {:.2} ГиБ. Освободите место или выберите другой диск.",path.display(),needed as f64/1073741824.0,free as f64/1073741824.0));
+        }
+    }
+    Ok(())
+}
+struct CachedArchive {
+    token: Uuid,
+    project: String,
+    version: String,
+    artifact: Artifact,
+    archive: VerifiedArchive,
+    expires: Instant,
+}
+static MR_CACHE: OnceLock<Mutex<Option<CachedArchive>>> = OnceLock::new();
+fn mr_cache() -> &'static Mutex<Option<CachedArchive>> {
+    MR_CACHE.get_or_init(|| Mutex::new(None))
+}
+fn take_archive(sel: &PackSelection, a: &Artifact) -> Option<VerifiedArchive> {
+    let entry = mr_cache().lock().ok()?.take()?;
+    if entry.expires > Instant::now()
+        && entry.project == sel.project_id
+        && entry.version == sel.version_id
+        && &entry.artifact == a
+    {
+        Some(entry.archive)
+    } else {
+        None
+    }
+}
+fn remember_archive(sel: &PackSelection, artifact: Artifact, archive: VerifiedArchive) {
+    let token = Uuid::new_v4();
+    let old = if let Ok(mut g) = mr_cache().lock() {
+        g.replace(CachedArchive {
+            token,
+            project: sel.project_id.clone(),
+            version: sel.version_id.clone(),
+            artifact,
+            archive,
+            expires: Instant::now() + MR_CACHE_TTL,
+        })
+    } else {
+        return;
+    };
+    drop(old);
+    tokio::spawn(async move {
+        tokio::time::sleep(MR_CACHE_TTL).await;
+        let old = if let Ok(mut g) = mr_cache().lock() {
+            if g.as_ref().is_some_and(|e| e.token == token) {
+                g.take()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        drop(old);
+    });
+}
+async fn archive_file(
+    sel: &PackSelection,
+    a: &Artifact,
+    flag: &AtomicBool,
+    parent: &Path,
+    notify: Option<(&AppHandle, &Job)>,
+) -> Result<VerifiedArchive, String> {
+    validate_archive(a, sel.provider)?;
+    cancelled(flag)?;
+    if sel.provider == PackProvider::Modrinth {
+        if let Some(archive) = take_archive(sel, a) {
+            if let Some((app, job)) = notify {
+                progress(
+                    app,
+                    job,
+                    "archive",
+                    0,
+                    0,
+                    "Использую уже проверенный архив этой версии",
+                );
+            }
+            // File handle denies writers on Windows. Recheck exact bytes even on other platforms.
+            let mut reader = tokio::fs::File::from_std(archive.reader()?);
+            reader.seek(SeekFrom::Start(0)).await.map_err(ioe)?;
+            let mut sha1 = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+            let mut sha512 = Context::new(&SHA512);
+            let mut buf = [0u8; 65536];
+            let mut count = 0u64;
+            loop {
+                cancelled(flag)?;
+                let n = reader.read(&mut buf).await.map_err(ioe)?;
+                if n == 0 {
+                    break;
+                }
+                count = count.checked_add(n as u64).ok_or("Переполнение размера")?;
+                if count > a.size {
+                    return Err("Архив изменился".into());
+                }
+                sha1.update(&buf[..n]);
+                sha512.update(&buf[..n]);
+            }
+            check_art(a, count, sha1, sha512)?;
+            return Ok(archive);
+        }
+    }
+    check_disk(parent, a.size)?;
+    let mut archive = VerifiedArchive::create(parent)?;
+    download_report(sel.provider, a, &archive.path(), flag, |done, total| {
+        if let Some((app, job)) = notify {
+            let (done, total) = (done / 1048576, total.div_ceil(1048576));
+            progress(
+                app,
+                job,
+                "archive",
+                done as usize,
+                total as usize,
+                &format!("Загружаю и проверяю архив: {done}/{total} МиБ"),
+            );
+        }
+    })
+    .await?;
+    cancelled(flag)?;
+    archive.open()?;
+    Ok(archive)
 }
 fn safe_rel(raw: &str) -> Result<PathBuf, String> {
     if raw.is_empty() || raw.len() > 512 || raw.contains('\\') || raw.starts_with('/') {
@@ -961,6 +1163,89 @@ fn mr_loader(deps: &BTreeMap<String, String>) -> Result<(String, String, Option<
         _ => Err("Несколько несовместимых загрузчиков в сборке".into()),
     }
 }
+// Bound central directory allocation before ZipArchive exposes its entry count.
+fn open_zip<R: Read + Seek>(mut reader: R, broken: &str) -> Result<ZipArchive<R>, String> {
+    let size = reader.seek(SeekFrom::End(0)).map_err(ioe)?;
+    if !(22..=MAX_ARCHIVE).contains(&size) {
+        return Err("Архив сборки вне допустимого размера (4 ГиБ)".into());
+    }
+    let tail_len = size.min(65557) as usize;
+    reader
+        .seek(SeekFrom::End(-(tail_len as i64)))
+        .map_err(ioe)?;
+    let mut tail = vec![0u8; tail_len];
+    reader.read_exact(&mut tail).map_err(ioe)?;
+    let u16at = |b: &[u8], i: usize| u16::from_le_bytes(b[i..i + 2].try_into().unwrap());
+    let u32at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    let u64at = |b: &[u8], i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    let pos = (0..=tail_len - 22)
+        .rev()
+        .find(|&i| {
+            tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]
+                && i + 22 + u16at(&tail, i + 20) as usize == tail_len
+        })
+        .ok_or_else(|| broken.to_string())?;
+    let eocd = size - tail_len as u64 + pos as u64;
+    let end = &tail[pos..];
+    if u16at(end, 4) != 0 || u16at(end, 6) != 0 || u16at(end, 8) != u16at(end, 10) {
+        return Err("Многотомный ZIP не поддерживается".into());
+    }
+    let count = u16at(end, 10) as u64;
+    let cdsize = u32at(end, 12) as u64;
+    let offset = u32at(end, 16) as u64;
+    let (count, cdsize, offset, bound) = if eocd >= 20 {
+        let mut locator = [0u8; 20];
+        reader.seek(SeekFrom::Start(eocd - 20)).map_err(ioe)?;
+        reader.read_exact(&mut locator).map_err(ioe)?;
+        if locator[..4] == [0x50, 0x4b, 0x06, 0x07] {
+            let at = u64at(&locator, 8);
+            if u32at(&locator, 4) != 0
+                || u32at(&locator, 16) != 1
+                || at.checked_add(56).is_none_or(|x| x > eocd - 20)
+            {
+                return Err(broken.into());
+            }
+            let mut record = [0u8; 56];
+            reader.seek(SeekFrom::Start(at)).map_err(ioe)?;
+            reader.read_exact(&mut record).map_err(ioe)?;
+            if record[..4] != [0x50, 0x4b, 0x06, 0x06]
+                || u64at(&record, 4) < 44
+                || u64at(&record, 4)
+                    .checked_add(12)
+                    .and_then(|n| at.checked_add(n))
+                    != Some(eocd - 20)
+                || u32at(&record, 16) != 0
+                || u32at(&record, 20) != 0
+                || u64at(&record, 24) != u64at(&record, 32)
+            {
+                return Err(broken.into());
+            }
+            let c = u64at(&record, 32);
+            let sz = u64at(&record, 40);
+            let off = u64at(&record, 48);
+            if (count != u16::MAX as u64 && count != c)
+                || (cdsize != u32::MAX as u64 && cdsize != sz)
+                || (offset != u32::MAX as u64 && offset != off)
+            {
+                return Err(broken.into());
+            }
+            (c, sz, off, at)
+        } else {
+            (count, cdsize, offset, eocd)
+        }
+    } else {
+        (count, cdsize, offset, eocd)
+    };
+    if count > MAX_ENTRIES as u64
+        || cdsize > MAX_CENTRAL_DIRECTORY
+        || count.checked_mul(46).is_none_or(|min| min > cdsize)
+        || offset.checked_add(cdsize).is_none_or(|end| end > bound)
+    {
+        return Err("ZIP превышает допустимый размер каталога или число файлов".into());
+    }
+    reader.seek(SeekFrom::Start(0)).map_err(ioe)?;
+    ZipArchive::new(reader).map_err(|_| broken.into())
+}
 fn zipjson<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<Value, String> {
     if zip.len() > MAX_ENTRIES {
         return Err("В архиве слишком много файлов".into());
@@ -981,8 +1266,9 @@ fn zipjson<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<Value,
     }
     serde_json::from_slice(&b).map_err(|_| "Повреждённый манифест сборки".into())
 }
-fn parse_mr(bytes: &[u8]) -> Result<MrIndex, String> {
-    let mut z = ZipArchive::new(Cursor::new(bytes)).map_err(|_| "Повреждённый архив Modrinth")?;
+fn parse_mr<R: Read + Seek>(reader: R) -> Result<MrIndex, String> {
+    let mut z = open_zip(reader, "Повреждённый архив Modrinth")?;
+    zip_paths(&mut z)?;
     let ix: MrIndex = serde_json::from_value(zipjson(&mut z, "modrinth.index.json")?)
         .map_err(|_| "Несовместимый манифест Modrinth")?;
     if ix.format_version != 1
@@ -1059,8 +1345,9 @@ fn cf_art(v: &Value) -> Result<Artifact, String> {
     validate_art(&a, PackProvider::Curseforge)?;
     Ok(a)
 }
-fn cf_manifest(bytes: &[u8]) -> Result<(String, String, Option<String>), String> {
-    let mut z = ZipArchive::new(Cursor::new(bytes)).map_err(|_| "Повреждённый архив CurseForge")?;
+fn cf_manifest<R: Read + Seek>(reader: R) -> Result<(String, String, Option<String>), String> {
+    let mut z = open_zip(reader, "Повреждённый архив CurseForge")?;
+    zip_paths(&mut z)?;
     let x = zipjson(&mut z, "manifest.json")?;
     if s(&x, "manifestType") != "minecraftModpack" || n(&x, "manifestVersion") != 1 {
         return Err("Неподдерживаемый манифест CurseForge".into());
@@ -1124,7 +1411,12 @@ fn info(
         warnings,
     }
 }
-async fn prepare(sel: &PackSelection, flag: &AtomicBool) -> Result<Prepared, String> {
+async fn prepare(
+    sel: &PackSelection,
+    flag: &AtomicBool,
+    parent: &Path,
+    notify: Option<(&AppHandle, &Job)>,
+) -> Result<Prepared, String> {
     cancelled(flag)?;
     match sel.provider {
         PackProvider::Modrinth => {
@@ -1152,8 +1444,13 @@ async fn prepare(sel: &PackSelection, flag: &AtomicBool) -> Result<Prepared, Str
                     "Версия не принадлежит сборке или предназначена только для клиента".into(),
                 );
             }
-            let archive = bytes(sel.provider, &mr_api_art(&version)?, flag).await?;
-            let ix = parse_mr(&archive)?;
+            let artifact = mr_api_art(&version)?;
+            let archive = archive_file(sel, &artifact, flag, parent, notify).await?;
+            let reader = archive.reader()?;
+            let ix = tokio::task::spawn_blocking(move || parse_mr(reader))
+                .await
+                .map_err(|_| "Не удалось прочитать манифест")??;
+            cancelled(flag)?;
             let (game, loader, lv) = mr_loader(&ix.dependencies)?;
             let games = vecstr(&version, "game_versions");
             if !games.is_empty() && !games.contains(&game) {
@@ -1193,6 +1490,7 @@ async fn prepare(sel: &PackSelection, flag: &AtomicBool) -> Result<Prepared, Str
                 info: ins,
                 content: PackContent::Mr {
                     archive,
+                    artifact,
                     files: ix.files,
                 },
             })
@@ -1243,8 +1541,13 @@ async fn prepare(sel: &PackSelection, flag: &AtomicBool) -> Result<Prepared, Str
                     });
                 }
             };
-            let raw = bytes(sel.provider, &client, flag).await?;
-            let (game, loader, lv) = cf_manifest(&raw)?;
+            let raw = archive_file(sel, &client, flag, parent, notify).await?;
+            let reader = raw.reader()?;
+            let (game, loader, lv) = tokio::task::spawn_blocking(move || cf_manifest(reader))
+                .await
+                .map_err(|_| "Не удалось прочитать манифест")??;
+            drop(raw);
+            cancelled(flag)?;
 
             let mut ins = info(sel, s(&project, "name"), game, loader, lv);
             let result = api(
@@ -1287,8 +1590,30 @@ async fn prepare(sel: &PackSelection, flag: &AtomicBool) -> Result<Prepared, Str
     }
 }
 #[tauri::command]
-pub async fn modpack_inspect(input: PackSelection) -> Result<PackInspection, String> {
-    Ok(prepare(&input, &AtomicBool::new(false)).await?.info)
+pub async fn modpack_inspect(
+    app: AppHandle,
+    input: PackSelection,
+    operation_id: Option<String>,
+) -> Result<PackInspection, String> {
+    let id = operation_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    let job = Job::new(&id)?;
+    let prepared = prepare(
+        &input,
+        &job.cancelled,
+        &std::env::temp_dir(),
+        Some((&app, &job)),
+    )
+    .await?;
+    cancelled(&job.cancelled)?;
+    if prepared.info.installable {
+        if let PackContent::Mr {
+            archive, artifact, ..
+        } = prepared.content
+        {
+            remember_archive(&input, artifact, archive);
+        }
+    }
+    Ok(prepared.info)
 }
 static JOBS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
 fn jobs() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
@@ -1545,13 +1870,13 @@ fn zip_paths<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Vec<(usize, Stri
     }
     Ok(entries)
 }
-fn extract_mr(
-    archive: Vec<u8>,
+fn extract_mr<R: Read + Seek>(
+    archive: R,
     stage: &Path,
     mut known: HashMap<String, String>,
     flag: &AtomicBool,
 ) -> Result<(usize, usize), String> {
-    let mut z = ZipArchive::new(Cursor::new(archive)).map_err(|_| "Повреждённый архив Modrinth")?;
+    let mut z = open_zip(archive, "Повреждённый архив Modrinth")?;
     let paths = zip_paths(&mut z)?;
     let mut count = 0;
     let mut skipped = 0;
@@ -1623,9 +1948,16 @@ fn wrapper(entries: &[(usize, String, u64)]) -> Option<String> {
     Some(format!("{first}/"))
 }
 fn extract_cf(archive: &Path, stage: &Path, flag: &AtomicBool) -> Result<(usize, usize), String> {
-    let mut z = ZipArchive::new(File::open(archive).map_err(ioe)?)
-        .map_err(|_| "Повреждённый server pack CurseForge")?;
+    let mut z = open_zip(
+        File::open(archive).map_err(ioe)?,
+        "Повреждённый server pack CurseForge",
+    )?;
     let paths = zip_paths(&mut z)?;
+    let needed = paths
+        .iter()
+        .try_fold(0u64, |sum, (_, _, n)| sum.checked_add(*n))
+        .ok_or("Переполнение размера")?;
+    check_disk(stage, needed)?;
     let prefix = wrapper(&paths);
     let mut seen = HashSet::new();
     let mut count = 0;
@@ -1770,7 +2102,7 @@ async fn populate_stage(
 ) -> Result<(PackInspection, usize, usize), String> {
     let mut info = prepared.info;
     let (files_installed, skipped) = match prepared.content {
-        PackContent::Mr { archive, files } => {
+        PackContent::Mr { archive, files, .. } => {
             let selected: HashSet<&str> = optional.iter().map(String::as_str).collect();
             let files: Vec<_> = files
                 .into_iter()
@@ -1780,6 +2112,32 @@ async fn populate_stage(
                             || side(f) == "optional" && selected.contains(f.path.as_str()))
                 })
                 .collect();
+            let selected_bytes = files
+                .iter()
+                .try_fold(0u64, |sum, f| sum.checked_add(f.file_size))
+                .ok_or("Переполнение размера")?;
+            let reader = archive.reader()?;
+            let override_bytes = tokio::task::spawn_blocking(move || {
+                let mut z = open_zip(reader, "Повреждённый архив Modrinth")?;
+                zip_paths(&mut z)?
+                    .iter()
+                    .filter(|(_, name, _)| {
+                        ["overrides/", "server-overrides/"]
+                            .iter()
+                            .any(|prefix| name.strip_prefix(prefix).is_some_and(|p| !reserved(p)))
+                    })
+                    .try_fold(0u64, |sum, (_, _, n)| sum.checked_add(*n))
+                    .ok_or_else(|| "Переполнение размера".to_string())
+            })
+            .await
+            .map_err(|_| "Не удалось проверить объём данных")??;
+            let needed = selected_bytes
+                .checked_add(override_bytes)
+                .ok_or("Переполнение размера")?;
+            if needed > MAX_TOTAL {
+                return Err("Общий объём серверных файлов превышает лимит 12 ГиБ".into());
+            }
+            check_disk(stage, needed)?;
             let mut known = HashMap::new();
             for (i, f) in files.iter().enumerate() {
                 cancelled(&job.cancelled)?;
@@ -1804,13 +2162,16 @@ async fn populate_stage(
             );
             let path = stage.to_path_buf();
             let flag = job.cancelled.clone();
-            let (extra, skipped) =
-                tokio::task::spawn_blocking(move || extract_mr(archive, &path, known, &flag))
-                    .await
-                    .map_err(|_| "Не удалось распаковать сборку")??;
+            let (extra, skipped) = tokio::task::spawn_blocking(move || {
+                extract_mr(archive.reader()?, &path, known, &flag)
+            })
+            .await
+            .map_err(|_| "Не удалось распаковать сборку")??;
             (files.len() + extra, skipped)
         }
         PackContent::Cf { server: Some(a) } => {
+            validate_archive(&a, PackProvider::Curseforge)?;
+            check_disk(stage, a.size)?;
             let archive = stage.join(format!(".serverdock-serverpack-{}.zip", Uuid::new_v4()));
             progress(
                 app,
@@ -1820,7 +2181,24 @@ async fn populate_stage(
                 1,
                 "Загружаю и проверяю официальный server pack",
             );
-            download(PackProvider::Curseforge, &a, &archive, &job.cancelled).await?;
+            download_report(
+                PackProvider::Curseforge,
+                &a,
+                &archive,
+                &job.cancelled,
+                |done, total| {
+                    let (d, t) = (done / 1048576, total.div_ceil(1048576));
+                    progress(
+                        app,
+                        job,
+                        "archive",
+                        d as usize,
+                        t as usize,
+                        &format!("Загружаю и проверяю server pack: {d}/{t} МиБ"),
+                    );
+                },
+            )
+            .await?;
             cancelled(&job.cancelled)?;
             progress(
                 app,
@@ -1858,7 +2236,13 @@ pub async fn modpack_install(
     let job = Job::new(&input.operation_id)?;
     let mut stage = Stage::create(Path::new(&input.target_dir))?;
     progress(&app, &job, "inspect", 0, 0, "Проверяю манифест и версии");
-    let prepared = prepare(&input.selection, &job.cancelled).await?;
+    let prepared = prepare(
+        &input.selection,
+        &job.cancelled,
+        stage.path.parent().ok_or("Нет родительской папки")?,
+        Some((&app, &job)),
+    )
+    .await?;
     validate_expected(&prepared.info, &input)?;
     validate_core_request(&prepared.info, &input.core)?;
     core_catalog::core_java_preflight(&input.core).await?;
@@ -1996,6 +2380,7 @@ pub async fn modpack_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
     use zip::write::SimpleFileOptions;
     fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -2009,6 +2394,66 @@ mod tests {
         let p = std::env::temp_dir().join(format!("serverdock-test-{}", Uuid::new_v4()));
         fs::create_dir(&p).unwrap();
         p
+    }
+    #[test]
+    fn large_stored_mrpack_reads_manifest_from_disk_and_cleans_temp() {
+        let parent = temp();
+        let mut archive = VerifiedArchive::create(&parent).unwrap();
+        let path = archive.path();
+        let mut w = zip::ZipWriter::new(File::create(&path).unwrap());
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        w.start_file("modrinth.index.json", opts).unwrap();
+        w.write_all(br#"{"formatVersion":1,"game":"minecraft","name":"Large fixture","versionId":"test","files":[],"dependencies":{"minecraft":"1.20.1","fabric-loader":"0.18.4"}}"#).unwrap();
+        w.start_file("client-overrides/resourcepacks/padding.bin", opts)
+            .unwrap();
+        let chunk = [0u8; 65536];
+        for _ in 0..(129 * 16) {
+            w.write_all(&chunk).unwrap();
+        }
+        w.finish().unwrap().sync_all().unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > 128 * 1024 * 1024);
+        archive.open().unwrap();
+        let ix = parse_mr(archive.reader().unwrap()).unwrap();
+        assert_eq!(ix.name, "Large fixture");
+        let (game, loader, build) = mr_loader(&ix.dependencies).unwrap();
+        assert_eq!(
+            (game, loader, build),
+            ("1.20.1".into(), "fabric".into(), Some("0.18.4".into()))
+        );
+        drop(archive);
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+        fs::remove_dir(parent).unwrap();
+    }
+    #[test]
+    fn archive_limits_are_independent_and_reject_oversized_declarations() {
+        let mut a = Artifact {
+            urls: vec!["https://cdn.modrinth.com/test.mrpack".into()],
+            size: 3 * 1024 * 1024 * 1024,
+            sha1: "a".repeat(40),
+            sha512: Some("b".repeat(128)),
+        };
+        assert!(validate_archive(&a, PackProvider::Modrinth).is_ok());
+        a.size = MAX_ARCHIVE;
+        assert!(validate_archive(&a, PackProvider::Modrinth).is_ok());
+        a.size += 1;
+        assert!(validate_archive(&a, PackProvider::Modrinth).is_err());
+        let mut data = zip(&[("modrinth.index.json", "{}")]);
+        let end = data.len() - 22;
+        data[end + 8..end + 10].copy_from_slice(&u16::MAX.to_le_bytes());
+        data[end + 10..end + 12].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert!(open_zip(Cursor::new(&data), "broken").is_err());
+        let mut data = zip(&[("modrinth.index.json", "{}")]);
+        let end = data.len() - 22;
+        data[end + 12..end + 16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(open_zip(Cursor::new(&data), "broken").is_err());
+        let mut data = zip(&[("modrinth.index.json", "{}")]);
+        let central = data
+            .windows(4)
+            .position(|w| w == [0x50, 0x4b, 0x01, 0x02])
+            .unwrap();
+        data[central + 24..central + 28].copy_from_slice(&(MAX_INDEX as u32 + 1).to_le_bytes());
+        assert!(parse_mr(Cursor::new(data)).is_err());
     }
     #[test]
     fn rejects_traversal_and_aliases() {
@@ -2054,7 +2499,7 @@ mod tests {
         let entry = |path: &str, env: &str| serde_json::json!({"path":path,"hashes":{"sha1":"a".repeat(40),"sha512":"b".repeat(128)},"downloads":["https://cdn.modrinth.com/test.jar"],"fileSize":1,"env":{"client":"required","server":env}});
         let ix=serde_json::json!({"formatVersion":1,"game":"minecraft","name":"Demo","versionId":"test","files":[entry("mods/a.jar","required"),entry("mods/b.jar","optional"),entry("mods/c.jar","unsupported")],"dependencies":{"minecraft":"1.21.1","neoforge":"21.1.2"}}).to_string();
         let data = zip(&[("modrinth.index.json", &ix)]);
-        let parsed = parse_mr(&data).unwrap();
+        let parsed = parse_mr(Cursor::new(&data)).unwrap();
         assert_eq!(
             mr_loader(&parsed.dependencies).unwrap(),
             ("1.21.1".into(), "neoforge".into(), Some("21.1.2".into()))
@@ -2074,7 +2519,13 @@ mod tests {
         ]);
         let dir = temp();
         assert_eq!(
-            extract_mr(data, &dir, HashMap::new(), &AtomicBool::new(false)).unwrap(),
+            extract_mr(
+                Cursor::new(data),
+                &dir,
+                HashMap::new(),
+                &AtomicBool::new(false)
+            )
+            .unwrap(),
             (1, 1)
         );
         assert_eq!(
@@ -2091,9 +2542,21 @@ mod tests {
             ("overrides/config/A.txt", "a"),
             ("overrides/config/a.txt", "b"),
         ]);
-        assert!(extract_mr(other, &dir, HashMap::new(), &AtomicBool::new(false)).is_err());
+        assert!(extract_mr(
+            Cursor::new(other),
+            &dir,
+            HashMap::new(),
+            &AtomicBool::new(false)
+        )
+        .is_err());
         let traversal = zip(&[("overrides/../../evil.txt", "x")]);
-        assert!(extract_mr(traversal, &dir, HashMap::new(), &AtomicBool::new(false)).is_err());
+        assert!(extract_mr(
+            Cursor::new(traversal),
+            &dir,
+            HashMap::new(),
+            &AtomicBool::new(false)
+        )
+        .is_err());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -2124,7 +2587,7 @@ mod tests {
             r#"{"manifestType":"minecraftModpack","manifestVersion":1,"minecraft":{"version":"1.20.1","modLoaders":[{"id":"forge-47.2.0","primary":true}]}}"#,
         )]);
         assert_eq!(
-            cf_manifest(&data).unwrap(),
+            cf_manifest(Cursor::new(&data)).unwrap(),
             ("1.20.1".into(), "forge".into(), Some("47.2.0".into()))
         );
     }

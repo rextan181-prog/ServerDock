@@ -95,7 +95,7 @@ export const modpackApi = {
   search: (input: PackSearchInput) => invoke<PackSearchPage>("modpack_search", { input }),
   versions: (input: Omit<PackSearchInput, "query" | "offset"> & { projectId: string }) =>
     invoke<PackVersion[]>("modpack_versions", { input }),
-  inspect: (input: PackSelection) => invoke<PackInspection>("modpack_inspect", { input }),
+  inspect: (input: PackSelection, operationId?: string) => invoke<PackInspection>("modpack_inspect", { input, operationId }),
   install: (input: PackInstallRequest) => invoke<InstalledPack>("modpack_install", { input }),
   cancel: (operationId: string) => invoke<boolean>("modpack_cancel", { operationId }),
   onProgress: (onProgress: (progress: PackProgress) => void) =>

@@ -1,6 +1,6 @@
 # ServerDock
 
-**Developer preview · 0.2.0-dev.1 · Windows**
+**Developer preview · 0.2.0-dev.2 · Windows**
 
 ServerDock is a desktop management panel for locally hosted Minecraft Java servers. It combines server creation, console, monitoring, configuration, backups and optional private multiplayer sharing in one place. The application is built with Rust, Tauri, React and TypeScript.
 
@@ -32,9 +32,9 @@ npm run build
 npm run tauri -- build --no-bundle --no-sign --ci -- --locked
 ```
 
-The `0.2.0-dev.1` source was validated with TypeScript/Vite, locked Cargo checks, 97 passing Rust fixture tests, strict Clippy and mocked browser UI checks on Windows. The desktop identifier is `com.serverdock.desktop.qa`, intentionally separate from an earlier installation. The public repository contains source only, not a packaged or signed release.
+The `0.2.0-dev.2` source was validated with TypeScript/Vite, locked Cargo checks, 99 passing Rust fixture tests, strict Clippy and mocked browser UI checks on Windows. The desktop identifier is `com.serverdock.desktop.qa`, intentionally separate from an earlier installation. The public repository contains source only, not a packaged or signed release.
 
-**Important:** this is a developer preview. Actual Minecraft launches, provider downloads, Forge/NeoForge installer execution and Porthole host/guest connections still need live end-to-end validation. A known dev.1 limitation is that a large Modrinth pack archive may be rejected by conservative size limits; this is being investigated. Test with a new disposable server folder before using real worlds. Back up your data. Follow the Minecraft EULA and the terms of each platform; installer execution, EULA acceptance, moderation, or sharing require explicit operator action. The application does not automatically configure the router or firewall.
+**Important:** this is a developer preview. Actual Minecraft launches, provider downloads, Forge/NeoForge installer execution and Porthole host/guest connections still need live end-to-end validation. The dev.2 update replaces the earlier 128 MiB compressed pack-archive restriction with streamed disk staging up to 4 GiB, with independent manifest, ZIP directory, expanded-size and integrity limits, progress and cancellation. A local archive above the former cap and 3/4 GiB size-declaration fixtures passed; real multi-gigabyte provider downloads still require end-to-end testing. Test with a new disposable server folder before using real worlds. Back up your data. Follow the Minecraft EULA and the terms of each platform; installer execution, EULA acceptance, moderation, or sharing require explicit operator action. The application does not automatically configure the router or firewall.
 
 ## Data and network behavior
 

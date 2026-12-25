@@ -738,7 +738,13 @@ pub async fn modpack_update_preview(
         0,
         "Проверяю новую версию без изменения сервера",
     );
-    let prepared = prepare(&select, &job.cancelled).await?;
+    let prepared = prepare(
+        &select,
+        &job.cancelled,
+        root.parent().ok_or("Нет родительской папки")?,
+        Some((&app, &job)),
+    )
+    .await?;
     if !prepared.info.installable || !same_core(&old, &prepared.info) {
         return Err("Для этой сборки нужно другое ядро или версия Minecraft. Создайте новый сервер с точной версией; существующий мир не изменяется.".into());
     }

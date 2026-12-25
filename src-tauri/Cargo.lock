@@ -3110,7 +3110,7 @@ dependencies = [
 
 [[package]]
 name = "serverdock"
-version = "0.2.0-dev.1"
+version = "0.2.0-dev.2"
 dependencies = [
  "chrono",
  "flate2",

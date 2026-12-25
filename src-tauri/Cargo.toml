@@ -1,6 +1,6 @@
 [package]
 name = "serverdock"
-version = "0.2.0-dev.1"
+version = "0.2.0-dev.2"
 description = "ServerDock - Native Windows Game Server Control Panel"
 authors = ["ServerDock"]
 edition = "2021"

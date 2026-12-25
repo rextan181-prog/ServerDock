@@ -113,10 +113,11 @@ export const ModpackCatalog: React.FC<Props> = ({ onPrepared, onClose, preferred
   };
   const inspect = async (version: PackVersion) => {
     if (!project) return;
-    setError(null); setBusy("inspect"); setInspection(null); setOptional([]); setCoreBuild(null); setMinimumJava(null); setRequirementsLoaded(false); setUnknownJavaConsent(false); setEula(false); setInstallerConsent(false);
+    setError(null); setBusy("inspect"); setProgress(null); setCancelRequested(false); setInspection(null); setOptional([]); setCoreBuild(null); setMinimumJava(null); setRequirementsLoaded(false); setUnknownJavaConsent(false); setEula(false); setInstallerConsent(false);
     const next: PackSelection = { provider, projectId: project.id, versionId: version.id, curseforgeKey: provider === "curseforge" ? key.trim() : undefined };
     try {
-      const result = await modpackApi.inspect(next); setInspection(result); setSelection(next);
+      const operationId=crypto.randomUUID(); operation.current=operationId;
+      const result = await modpackApi.inspect(next,operationId); setInspection(result); setSelection(next);
       const coreProvider = providerFor(result.loader);
       if (result.installable && coreProvider) {
         const [builds,requiredJava] = await Promise.all([coreApi.builds(coreProvider,result.minecraftVersion),coreApi.requirements(coreProvider,result.minecraftVersion)]);
@@ -128,7 +129,7 @@ export const ModpackCatalog: React.FC<Props> = ({ onPrepared, onClose, preferred
       }
     }
     catch (e) { setError(String(e)); }
-    finally { setBusy(null); }
+    finally { operation.current=null;setCancelRequested(false);setBusy(null); }
   };
   const browse = async () => {
     try { const path = await open({ directory: true, multiple: false, title: "Выберите папку, внутри которой будет создан новый сервер" }); if (typeof path === "string") setParentDir(path); }
@@ -167,7 +168,7 @@ export const ModpackCatalog: React.FC<Props> = ({ onPrepared, onClose, preferred
     catch (e) { setError(String(e)); setCancelRequested(false); }
   };
   const close = () => {
-    if (busy === "install") return;
+    if (busy === "install" || busy === "inspect") return;
     setKey(""); setSelection(null); onClose();
   };
   const disabled = busy !== null;
@@ -178,7 +179,7 @@ export const ModpackCatalog: React.FC<Props> = ({ onPrepared, onClose, preferred
       <div className="w-full max-w-3xl bg-[#11151B] border border-[#222A35] rounded shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
         <header className="px-4 py-3 bg-[#171C24] border-b border-[#222A35] flex items-center justify-between shrink-0">
           <div><h3 className="text-sm font-semibold">Сборки Minecraft</h3><div className="text-xs text-[#94A3B8]">Файлы для выделенного сервера, только в новой папке.</div></div>
-          <button type="button" onClick={close} disabled={busy==="install"} aria-label="Закрыть" className={btn}><X className="w-4 h-4"/></button>
+          <button type="button" onClick={close} disabled={busy==="install"||busy==="inspect"} aria-label="Закрыть" className={btn}><X className="w-4 h-4"/></button>
         </header>
         <div className="p-4 space-y-3 overflow-y-auto">
           <div className="flex gap-2">
@@ -275,8 +276,8 @@ export const ModpackCatalog: React.FC<Props> = ({ onPrepared, onClose, preferred
           </div>}
           {busy && <div className="bg-[#171C24] rounded p-3 text-xs flex items-center gap-2" role="status">
             <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#38BDF8]"/>
-            <span className="min-w-0 flex-1 break-all">{busy==="install" ? (progress?.message||"Подготавливаю сборку")+(progress?.total ? " ("+progress.completed+"/"+progress.total+")" : "") : busy==="search"?"Поиск в каталоге…":busy==="versions"?"Получаю версии…":"Проверяю манифест…"}</span>
-            {busy==="install"&&<button type="button" disabled={cancelRequested} onClick={()=>void cancel()} className={btn+" shrink-0"}>{cancelRequested?"Отменяю…":"Отмена"}</button>}
+            <span className="min-w-0 flex-1 break-all">{(busy==="install"||busy==="inspect") ? (progress?.message||(busy==="inspect"?"Проверяю манифест…":"Подготавливаю сборку"))+(progress?.total && progress.stage!=="archive" ? " ("+progress.completed+"/"+progress.total+")" : "") : busy==="search"?"Поиск в каталоге…":busy==="versions"?"Получаю версии…":"Проверяю манифест…"}</span>
+            {(busy==="install"||busy==="inspect")&&<button type="button" disabled={cancelRequested} onClick={()=>void cancel()} className={btn+" shrink-0"}>{cancelRequested?"Отменяю…":"Отмена"}</button>}
           </div>}
           {error && <div role="alert" className="text-xs p-3 rounded border border-red-500/40 bg-red-500/10 text-red-200 break-words">{error}</div>}
         </div>
