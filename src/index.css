@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #090b0e;
+    color: #e2e8f0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  * {
+    border-color: #222a35;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #090b0e;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #222a35;
+    border-radius: 2px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #334155;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono-metric {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom crisp range slider */
+input[type="range"].devops-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: #222a35;
+  border-radius: 2px;
+  outline: none;
+}
+
+input[type="range"].devops-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #38bdf8;
+  border: 1px solid #090b0e;
+  cursor: pointer;
+}

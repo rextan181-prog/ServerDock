@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Privacy and data handling for the ServerDock desktop developer preview and GitHub Pages website.">
+  <meta name="color-scheme" content="dark">
+  <title>Privacy &amp; data handling — ServerDock</title>
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./" aria-label="ServerDock home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ServerDock</span></a>
+      <nav aria-label="Main navigation"><a href="./#workflow">How it works</a><a href="./#curseforge">CurseForge API</a><a href="privacy.html" aria-current="page">Privacy</a><a href="./#ru" lang="ru" hreflang="ru">Русский</a></nav>
+      <a class="header-source" href="https://github.com/rextan181-prog/ServerDock">GitHub source</a>
+    </div>
+  </header>
+  <main class="wrap policy" id="main">
+    <div class="eyebrow">Development preview · 0.2.0-dev.1</div>
+    <h1>Privacy &amp; data handling</h1>
+    <p>This notice explains the data handling of the ServerDock development preview and its static project website. ServerDock is an independent local server administration tool, not a game-hosting provider.</p>
+    <section>
+      <h2>This website</h2>
+      <p>The website uses static HTML, CSS and a local preview image. It has no sign-in, contact form, tracking scripts, analytics or advertising. It does not collect API credentials or run modpack API requests.</p>
+      <p>The site is intended for GitHub Pages. GitHub may process hosting requests and relevant logs under its own <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>. External links lead to third-party services with their own terms and privacy practices.</p>
+    </section>
+    <section>
+      <h2>The desktop application</h2>
+      <p>ServerDock operates on the Windows computer where it is launched. The preview does not require a ServerDock cloud account or include a ServerDock-hosted telemetry endpoint.</p>
+      <p>The application handles the selected server folder, profile settings, process and console information, player data, configuration files, backups and diagnostic information to provide the requested administrative functions. Information may be held in local runtime memory, local application data or the chosen server folder. The server administrator controls the destination and retention of their server files and backups.</p>
+      <p>Player information, worlds and logs may contain other people's data. Administrators are responsible for limiting access to their servers, securing their backups and sharing only information they are permitted to share.</p>
+    </section>
+    <section>
+      <h2>Official modpack and core providers</h2>
+      <p>When the user requests searches, metadata or downloads, the application makes requests to the selected official provider and its permitted file delivery endpoints. Requests necessarily disclose network information such as IP addresses to the service, and may include the user's search query, platform, game version, loader or file identifier.</p>
+      <ul>
+        <li><strong>CurseForge:</strong> the current preview accepts a locally supplied approved API key for the relevant workflow. The key is not embedded in this site, included in published source or intended to be saved as a persistent application credential. API access and live testing are pending.</li>
+        <li><strong>Modrinth and server-core providers:</strong> official metadata and authorized file download endpoints are used for the requested selection. No ServerDock-hosted mod mirror is provided.</li>
+        <li><strong>Distribution permissions:</strong> the integration is designed to respect official provider availability and creator-controlled file distribution restrictions. If an authorized download is unavailable, the user must obtain the files through an official permitted method.</li>
+      </ul>
+      <p>For installed packs, a local lockfile retains only metadata needed for verification, updating and rollback: provider, project and version identifiers, pack compatibility details, relative managed-file paths, hashes and sizes, selected optional files and local rollback references. ServerDock does not persistently cache browsing results or rehost downloaded archives. CurseForge access and distribution remain subject to provider approval and applicable restrictions.</p>
+      <p>Provider requests are governed by the respective service's policies. See the <a href="https://docs.curseforge.com/rest-api/">CurseForge API documentation</a> and <a href="https://docs.modrinth.com/">Modrinth developer documentation</a>.</p>
+    </section>
+    <section>
+      <h2>Optional network operations</h2>
+      <p>External IP and port diagnostics are optional actions. Requested diagnostics may contact external services such as ipify or ifconfig.co, which may receive the network address or the port being checked.</p>
+      <p>Porthole Standalone is a separate application. A private game-port sharing session is only attempted after explicit user configuration and consent. The third-party application and its underlying network may process connection-related information; see the <a href="https://github.com/SeStudio/porthole">Porthole project</a>. Real-world tunnel behavior is not yet validated in this development preview.</p>
+    </section>
+    <section>
+      <h2>Sharing and project feedback</h2>
+      <p>Questions and development feedback can be submitted through the <a href="https://github.com/rextan181-prog/ServerDock">project repository</a>. Public issue reports may be visible to others. Before posting, remove API keys, passwords, private IP addresses, personal paths, player identifiers and any sensitive server log information.</p>
+      <p>This description applies to the developer preview. Data handling and provider integration must be re-reviewed before a public binary release.</p>
+      <a class="button secondary policy-back" href="./">Back to ServerDock</a>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <a class="brand" href="./"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ServerDock</span></a>
+        <p>Independent development project. Third-party names belong to their respective owners.</p>
+      </div>
+      <div class="footer-links"><a href="https://github.com/rextan181-prog/ServerDock">Project repository</a><a href="./#curseforge">CurseForge API use</a><a href="./">Project home</a></div>
+    </div>
+  </footer>
+</body>
+</html>
+

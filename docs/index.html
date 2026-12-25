@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ServerDock is a Windows desktop developer preview for preparing and managing self-hosted Minecraft Java servers, including compatible modpack discovery.">
+  <meta name="color-scheme" content="dark">
+  <title>ServerDock — Local Minecraft server manager</title>
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./" aria-label="ServerDock home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ServerDock</span></a>
+      <nav aria-label="Main navigation">
+        <a href="#workflow">How it works</a>
+        <a href="#curseforge">CurseForge API</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="#ru" lang="ru" hreflang="ru">Русский</a>
+      </nav>
+      <a class="header-source" href="https://github.com/rextan181-prog/ServerDock">GitHub source</a>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="status-dot"></span> Developer preview <span class="version">0.2.0-dev.1</span></div>
+        <h1 id="hero-title">Your server.<br><span>Under your control.</span></h1>
+        <p class="lead">ServerDock is a Windows desktop manager for local, self-hosted Minecraft: Java Edition servers. Prepare a compatible server core and modpack, then manage your server from a single interface.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/rextan181-prog/ServerDock">View source on GitHub</a>
+          <a class="button secondary" href="#curseforge">CurseForge integration</a>
+        </div>
+        <p class="release-note">Development source preview. No public installer is offered here. Live provider integration and multiplayer tunnel testing are still pending.</p>
+      </div>
+      <figure class="product-demo">
+        <div class="preview-bar"><span class="preview-mark">ServerDock desktop</span><span>QA fixture · preview</span></div>
+        <a href="assets/serverdock-preview.png" aria-label="Open full-size synthetic ServerDock preview">
+          <img src="assets/serverdock-preview.png" width="1304" height="892" alt="ServerDock desktop preview with fictional server profiles and a graphical Minecraft server properties editor.">
+        </a>
+        <figcaption>Actual interface from an isolated browser test with synthetic profiles. The displayed server status, addresses and metrics are fictional test data.</figcaption>
+      </figure>
+    </section>
+    <div class="wrap">
+      <div class="highlights" aria-label="Project highlights">
+        <div><span class="mini-label">Platform</span><strong>Windows desktop</strong></div>
+        <div><span class="mini-label">Server ownership</span><strong>Your machine, your files</strong></div>
+        <div><span class="mini-label">Implementation</span><strong>Rust · Tauri · React</strong></div>
+      </div>
+    </div>
+    <section class="wrap section" id="workflow" aria-labelledby="workflow-title">
+      <div class="section-intro">
+        <span class="eyebrow">From setup to operation</span>
+        <h2 id="workflow-title">Prepare the exact server you want.</h2>
+        <p>A local workflow for administrators who want to avoid hunting for compatible server files and editing every setting by hand.</p>
+      </div>
+      <div class="workflow">
+        <article class="stage">
+          <span class="stage-label">Choose</span>
+          <h3>Pick a core or modpack</h3>
+          <p>Use an existing server folder, choose an exact Minecraft and loader version, or discover server-compatible modpacks from supported catalogs.</p>
+          <div class="provider-list" aria-label="Implemented core catalog providers">
+            <span>Vanilla</span><span>Paper</span><span>Purpur</span><span>Fabric</span><span>Forge</span><span>NeoForge</span>
+          </div>
+        </article>
+        <article class="stage">
+          <span class="stage-label">Prepare</span>
+          <h3>Match files and requirements</h3>
+          <p>Inspect pack metadata, pin compatible versions, check Java compatibility, and prepare authorized server files inside a folder selected by the user. EULA and installer consent are separate decisions.</p>
+          <span class="stage-detail">No automatic server launch</span>
+        </article>
+        <article class="stage">
+          <span class="stage-label">Manage</span>
+          <h3>Operate locally</h3>
+          <p>Use the server console, graphical properties editor, player tools, backups, diagnostics and resource monitoring. Optional sharing through a separately installed Porthole Standalone is explicitly enabled by the user.</p>
+          <span class="stage-detail">Server files remain under your control</span>
+        </article>
+      </div>
+    </section>
+    <section class="wrap section" id="curseforge" aria-labelledby="curseforge-title">
+      <div class="review">
+        <div class="review-intro">
+          <span class="eyebrow">Developer API integration</span>
+          <h2 id="curseforge-title">How ServerDock intends to use CurseForge.</h2>
+          <p>ServerDock is requesting CurseForge API access to support local Minecraft server preparation. The integration is designed to use the official API, with an approved credential, and to respect creator-controlled distribution permissions.</p>
+          <p class="notice"><strong>Current state:</strong> the API integration is implemented in the development source. Approved API access and live end-to-end testing are pending. The website itself does not make API requests. Use remains subject to CurseForge approval and applicable distribution restrictions.</p>
+          <p class="review-storage"><strong>Local metadata only:</strong> installed-pack lockfiles retain the provider, project and version identifiers, compatibility details, and relative managed-file metadata such as paths and hashes for local verification, updates and rollback. Catalog browsing is not persistently cached by ServerDock; archives are not rehosted.</p>
+        </div>
+        <div class="review-list">
+          <h3>Requested functionality</h3>
+          <ul class="plain-list">
+            <li><span class="check" aria-hidden="true">✓</span><div><strong>Discover</strong><span>Search Minecraft modpacks by name, game version and loader.</span></div></li>
+            <li><span class="check" aria-hidden="true">✓</span><div><strong>Inspect</strong><span>Read project, version, file and server-pack metadata to select a compatible configuration.</span></div></li>
+            <li><span class="check" aria-hidden="true">✓</span><div><strong>Prepare</strong><span>Use authorized download URLs for permitted server files and match the exact server core.</span></div></li>
+          </ul>
+          <h3>Distribution boundaries</h3>
+          <ul class="plain-list muted-list">
+            <li>Downloads go to the user's chosen local server folder.</li>
+            <li>No scraping, unofficial file mirrors or attempts to bypass an author's distribution restrictions.</li>
+            <li>When a server pack or download is unavailable through the approved API, the app directs the user to obtain an official server pack manually instead.</li>
+            <li>No API credentials are embedded in this website or published source.</li>
+          </ul>
+          <a class="text-link" href="https://docs.curseforge.com/rest-api/">Official CurseForge API documentation</a>
+        </div>
+      </div>
+    </section>
+    <section class="wrap section" aria-labelledby="privacy-title">
+      <div class="section-intro">
+        <span class="eyebrow">Local-first by design</span>
+        <h2 id="privacy-title">Clear boundaries for local administration.</h2>
+        <p>ServerDock manages processes and files on the machine where it runs. It is not a hosting service or a public game network.</p>
+      </div>
+      <div class="boundaries">
+        <article><h3>Local data</h3><p>Server profiles, console history, backups and configuration are handled locally. The preview does not require a ServerDock cloud account.</p></article>
+        <article><h3>Explicit actions</h3><p>Optional API lookups and external network diagnostics are user-driven. Porthole sessions are private, separately installed and opt-in.</p></article>
+        <article><h3>Reversible changes</h3><p>Confirmation is used for destructive or security-sensitive actions. Backup and configuration workflows are designed to avoid overwriting unrelated files.</p></article>
+      </div>
+      <a class="text-link" href="privacy.html">Read privacy and data handling details</a>
+    </section>
+    <section class="wrap section" aria-labelledby="status-title">
+      <div class="status-panel">
+        <div>
+          <span class="eyebrow">Development status</span>
+          <h2 id="status-title">A developer preview, not a finished release.</h2>
+          <p>Source code and isolated test results are being prepared for review. Real-world server installations, provider API behavior, compatibility and multiplayer sharing still require validation. No EXE is advertised or offered for download.</p>
+        </div>
+        <div class="status-meta">
+          <div><span>Version</span><strong>0.2.0-dev.1</strong></div>
+          <div><span>Testing</span><strong>Automated and synthetic fixtures</strong></div>
+          <div><span>Live validation</span><strong>Pending</strong></div>
+          <a class="button secondary full" href="https://github.com/rextan181-prog/ServerDock">Review project source</a>
+        </div>
+      </div>
+    </section>
+    <section class="wrap section russian" id="ru" lang="ru" aria-labelledby="ru-title">
+      <div>
+        <span class="eyebrow">По-русски</span>
+        <h2 id="ru-title">Свой сервер Minecraft в одном приложении.</h2>
+        <p>ServerDock — локальная панель управления серверами Minecraft: Java Edition для Windows. Выбор точного ядра и совместимой сборки, конфигурация без ручной правки текста, консоль, бэкапы, игроки, диагностика и мониторинг.</p>
+        <p>Версия 0.2.0-dev.1 находится в разработке: проверка реальных загрузок, API и сетевых подключений ещё впереди. Публичный установщик пока не предлагается.</p>
+        <a class="text-link" href="https://github.com/rextan181-prog/ServerDock">Исходный код на GitHub</a>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <a class="brand" href="./"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>ServerDock</span></a>
+        <p>Independent development project. Not affiliated with or endorsed by Minecraft, Mojang, Microsoft, CurseForge, Modrinth or Porthole. Third-party names belong to their respective owners.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/rextan181-prog/ServerDock">Project repository</a>
+        <a href="privacy.html">Privacy &amp; data handling</a>
+        <a href="https://docs.curseforge.com/rest-api/">CurseForge API</a>
+        <a href="https://docs.modrinth.com/">Modrinth API</a>
+        <a href="https://github.com/SeStudio/porthole/releases/latest">Porthole Standalone</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
+
